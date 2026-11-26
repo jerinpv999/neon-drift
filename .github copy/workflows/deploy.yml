@@ -1,0 +1,64 @@
+name: Deploy to GitHub Pages
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      rebuild_cars:
+        description: "Rebuild cars/*.glb with Blender before deploying"
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # Regenerate the car models from blender/make_car.py (headless Blender via the bpy package).
+      # If this fails, the cars/*.glb files committed to the repo are deployed instead.
+      - name: Set up Python for Blender
+        if: github.event_name == 'push' || inputs.rebuild_cars
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Build cars with Blender
+        if: github.event_name == 'push' || inputs.rebuild_cars
+        continue-on-error: true
+        run: |
+          pip install bpy
+          python -c "import sys; sys.argv=['make_car']; exec(compile(open('blender/make_car.py').read(), 'blender/make_car.py', 'exec'), {'__file__': 'blender/make_car.py', '__name__': '__main__'})"
+          ls -la cars
+
+      - name: Assemble site
+        run: |
+          mkdir -p _site
+          cp index.html _site/
+          cp -r cars _site/ 2>/dev/null || echo "No cars/ folder – the game will use its built-in car"
+          touch _site/.nojekyll
+
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
